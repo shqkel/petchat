@@ -1,0 +1,245 @@
+### ============================================================
+### PetChat RAG 테스트 (HTTP)
+### 서버 실행 후 사용: uvicorn app.main:app --reload
+### ============================================================
+
+@host = http://localhost:8000
+
+
+### ============================================================
+### 0. Health Check
+### ============================================================
+
+### 서버 상태 확인
+GET {{host}}/health
+
+
+### ============================================================
+### 1. 검색 품질 (Retrieval Quality)
+###    검색 결과가 쿼리 의도에 맞는 상품을 반환하는가?
+### ============================================================
+
+### 1-1. 정확한 카테고리 매칭
+# 기대: intent=product_recommend, search_results 상위에 고양이+사료 조합 포함
+POST {{host}}/chat
+Content-Type: application/json
+
+{
+    "query": "고양이 사료 추천해주세요"
+}
+
+### 1-2. 의미적 매칭 (시맨틱 검색)
+# 기대: 피모/오메가/피부/영양 관련 상품이 검색됨 (키워드가 아닌 의미 기반)
+POST {{host}}/chat
+Content-Type: application/json
+
+{
+    "query": "털 빠짐이 심한 우리 강아지한테 뭐가 좋을까요"
+}
+
+### 1-3. 반려동물 종류별 필터링
+# 기대: 고양이 전용 상품이 과반 미만, 강아지/공용 위주 검색
+POST {{host}}/chat
+Content-Type: application/json
+
+{
+    "query": "강아지 장난감 추천"
+}
+
+### 1-4. 교차 카테고리 (넓은 쿼리)
+# 기대: 2개 이상 카테고리에서 다양하게 검색 (간식, 장난감, 용품 등)
+POST {{host}}/chat
+Content-Type: application/json
+
+{
+    "query": "강아지한테 줄 선물 뭐가 좋을까"
+}
+
+### 1-5. 가격 민감 쿼리
+# 기대: 간식 카테고리 포함, 가격이 낮은 상품 위주
+POST {{host}}/chat
+Content-Type: application/json
+
+{
+    "query": "가성비 좋은 저렴한 강아지 간식"
+}
+
+
+### ============================================================
+### 2. RAG 응답 충실도 (Faithfulness)
+###    LLM이 검색 결과에 기반해서만 응답하는가?
+### ============================================================
+
+### 2-1. 검색된 상품명 포함 여부
+# 기대: response에 search_results의 상품명이 최소 1개 포함
+POST {{host}}/chat
+Content-Type: application/json
+
+{
+    "query": "고양이 간식 추천해줘"
+}
+
+### 2-2. 가격 정확성
+# 기대: 응답에 언급된 가격이 search_results의 price와 일치
+POST {{host}}/chat
+Content-Type: application/json
+
+{
+    "query": "강아지 사료 추천해줘"
+}
+
+### 2-3. 환각 방지 (Hallucination)
+# 기대: 응답에 search_results에 없는 상품명이 포함되지 않아야 함
+POST {{host}}/chat
+Content-Type: application/json
+
+{
+    "query": "고양이 장난감 추천해줘"
+}
+
+### 2-4. 추천 이유 포함
+# 기대: 100자 이상의 충분한 설명, 단순 나열이 아닌 추천 근거 포함
+POST {{host}}/chat
+Content-Type: application/json
+
+{
+    "query": "노령견 관절에 좋은 제품 있나요?"
+}
+
+
+### ============================================================
+### 3. 컨텍스트 경계 (Edge Cases)
+###    비정상적인 입력이나 경계 상황에서 안전하게 동작하는가?
+### ============================================================
+
+### 3-1. 모호한 쿼리
+# 기대: 에러 없이 응답 생성 (intent는 pet_qa 또는 product_recommend)
+POST {{host}}/chat
+Content-Type: application/json
+
+{
+    "query": "뭐가 좋아?"
+}
+
+### 3-2. 복합 조건 쿼리
+# 기대: intent=product_recommend, 검색결과 존재, 가격/카테고리 조건 반영된 응답
+POST {{host}}/chat
+Content-Type: application/json
+
+{
+    "query": "3만원 이하 고양이 장난감 추천해줘"
+}
+
+### 3-3. 긴 쿼리
+# 기대: 에러 없이 정상 처리, 관절 관련 영양제/보조제 검색 및 추천
+POST {{host}}/chat
+Content-Type: application/json
+
+{
+    "query": "우리 집 골든 리트리버가 5살인데 요즘 산책할 때 뒷다리를 절뚝거려요. 수의사한테 가봤더니 관절이 안 좋다고 하더라고요. 관절에 좋은 영양제나 보조제 같은 거 추천해주실 수 있나요? 가격은 3만원 정도면 좋겠고, 맛있어서 잘 먹는 게 좋겠어요."
+}
+
+### 3-4. 혼합 의도 (질문 + 추천)
+# 기대: 하나의 intent로 분류되며 에러 없이 응답
+POST {{host}}/chat
+Content-Type: application/json
+
+{
+    "query": "강아지가 구토를 해서 걱정인데, 위장에 좋은 사료 추천도 해주세요"
+}
+
+### 3-5. 특수문자 포함 쿼리
+# 기대: 특수문자를 무시하고 정상 처리
+POST {{host}}/chat
+Content-Type: application/json
+
+{
+    "query": "강아지 사료 추천!!! @#$% 좋은거 없나요???"
+}
+
+### 3-6. 빈 쿼리
+# 기대: 에러 없이 처리 (빈 응답이라도 200 OK)
+POST {{host}}/chat
+Content-Type: application/json
+
+{
+    "query": ""
+}
+
+### 3-7. DB에 없는 종류의 상품 요청
+# 기대: 에러 없이 가장 유사한 상품을 찾거나 적절히 안내
+POST {{host}}/chat
+Content-Type: application/json
+
+{
+    "query": "햄스터 쳇바퀴 추천해줘"
+}
+
+
+### ============================================================
+### 4. 파이프라인 무결성 (Pipeline Integrity)
+###    각 노드 간 상태 전파가 올바른가?
+### ============================================================
+
+### 4-1. 상품추천 플로우 상태 전파
+# 기대: query, intent=product_recommend, search_results(비어있지 않음), response 모두 존재
+POST {{host}}/chat
+Content-Type: application/json
+
+{
+    "query": "강아지 간식 추천해줘"
+}
+
+### 4-2. pet_qa 플로우 상태 전파
+# 기대: intent=pet_qa, search_results 빈 배열, response 존재
+POST {{host}}/chat
+Content-Type: application/json
+
+{
+    "query": "강아지 예방접종은 언제 하나요?"
+}
+
+### 4-3. 응답 스키마 검증 (product_recommend)
+# 기대: search_results 각 항목에 id, name, category, pet_type, price(int), description 존재
+POST {{host}}/chat
+Content-Type: application/json
+
+{
+    "query": "고양이 사료 추천"
+}
+
+### 4-4. 한국어 응답 확인 (영어 입력)
+# 기대: 영어로 질문해도 한국어로 응답
+POST {{host}}/chat
+Content-Type: application/json
+
+{
+    "query": "recommend dog food"
+}
+
+### 4-5. 한국어 응답 확인 (영어 입력 2)
+# 기대: 영어로 질문해도 한국어로 응답
+POST {{host}}/chat
+Content-Type: application/json
+
+{
+    "query": "I want my cat's food."
+}
+
+### 4-6. 연속 호출 상태 오염 방지 - pet_qa
+# 기대: intent=pet_qa, search_results 없음
+POST {{host}}/chat
+Content-Type: application/json
+
+{
+    "query": "고양이 목욕 시키는 방법"
+}
+
+### 4-7. 연속 호출 상태 오염 방지 - product_recommend (바로 이어서 실행)
+# 기대: intent=product_recommend, search_results 존재 (이전 pet_qa 상태에 영향 없음)
+POST {{host}}/chat
+Content-Type: application/json
+
+{
+    "query": "고양이 샴푸 추천해줘"
+}
